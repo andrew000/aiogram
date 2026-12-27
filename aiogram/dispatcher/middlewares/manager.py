@@ -1,6 +1,6 @@
 import functools
 from collections.abc import Callable, Sequence
-from typing import Any, overload
+from typing import Any, TypeVar, overload
 
 from aiogram.dispatcher.event.bases import (
     MiddlewareEventType,
@@ -10,6 +10,8 @@ from aiogram.dispatcher.event.bases import (
 from aiogram.dispatcher.event.handler import CallbackType
 from aiogram.types import TelegramObject
 
+M = TypeVar("M", bound=MiddlewareType[Any])
+
 
 class MiddlewareManager(Sequence[MiddlewareType[TelegramObject]]):
     def __init__(self) -> None:
@@ -17,21 +19,23 @@ class MiddlewareManager(Sequence[MiddlewareType[TelegramObject]]):
 
     def register(
         self,
-        middleware: MiddlewareType[TelegramObject],
-    ) -> MiddlewareType[TelegramObject]:
+        middleware: M,
+    ) -> M:
         self._middlewares.append(middleware)
         return middleware
 
-    def unregister(self, middleware: MiddlewareType[TelegramObject]) -> None:
+    def unregister(self, middleware: MiddlewareType[Any]) -> None:
         self._middlewares.remove(middleware)
 
-    def __call__(
-        self,
-        middleware: MiddlewareType[TelegramObject] | None = None,
-    ) -> (
-        Callable[[MiddlewareType[TelegramObject]], MiddlewareType[TelegramObject]]
-        | MiddlewareType[TelegramObject]
-    ):
+    @overload
+    def __call__(self, middleware: None = None) -> Callable[[M], M]:
+        pass
+
+    @overload
+    def __call__(self, middleware: M) -> M:
+        pass
+
+    def __call__(self, middleware: M | None = None) -> Callable[[M], M] | M:
         if middleware is None:
             return self.register
         return self.register(middleware)
