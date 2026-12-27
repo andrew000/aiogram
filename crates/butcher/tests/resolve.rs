@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use butcher::Error;
 use butcher::dsl::Helpers;
 use butcher::fetch::{DEFAULT_CACHE, Fetched};
-use butcher::ir::{Direction, Discriminator, Fact, Ir, Prim, TypeRef};
+use butcher::ir::{Direction, Discriminator, Fact, Ir, Prim, Provenance, TypeRef};
 use butcher::merge::{self, Class, Pins, Side};
 use butcher::overlay::Overlay;
 use butcher::overlay::schema::{Rule, UnionRule};
@@ -704,6 +704,64 @@ fn resolve_twin_type_mismatch_fails() {
     );
 }
 
+/// A html-only build mixes page facts (`Int`) with the previous snapshot's (`Int32` / `Int64`), and so does a pin.
+#[test]
+fn resolve_twin_int_takes_the_known_width() {
+    let int = TypeRef::Prim(Prim::Int);
+    let wide = TypeRef::Prim(Prim::Int64);
+    let array = |t: &TypeRef| TypeRef::Array(Box::new(t.clone()));
+    let or_string = |t: &TypeRef| TypeRef::Union(vec![t.clone(), TypeRef::Prim(Prim::String)]);
+    let previous = Provenance::Heuristic(merge::PREVIOUS_RULE.to_owned());
+    // (type in `BotCommand`, type in `InputBotCommand`)
+    let with = |x: &TypeRef, input: &TypeRef| {
+        let mut ir = merged();
+        for t in &mut ir.types {
+            match t.name.as_str() {
+                "BotCommand" => t.fields[0].ty = Fact::explicit(x.clone()),
+                "InputBotCommand" => {
+                    t.fields[0].ty = Fact {
+                        value: input.clone(),
+                        by: previous.clone(),
+                    }
+                }
+                _ => {}
+            }
+        }
+        run_on(&ir, &base("twins-width", &[]))
+            .map(|emit| field(&emit, "BotCommand", "command").field.ty.clone())
+    };
+    for (page, known) in [
+        (int.clone(), wide.clone()),
+        (array(&int), array(&wide)),
+        (or_string(&int), or_string(&wide)),
+    ] {
+        // the width keeps the provenance of its side
+        let taken = Fact {
+            value: known.clone(),
+            by: previous.clone(),
+        };
+        assert_eq!(with(&page, &known).unwrap(), taken);
+        assert_eq!(with(&known, &page).unwrap(), Fact::explicit(known));
+    }
+    // two known widths are a schema mismatch, and so is another type in the same place
+    let narrow = TypeRef::Prim(Prim::Int32);
+    for (x, input) in [
+        (narrow.clone(), wide.clone()),
+        (array(&narrow), array(&wide)),
+        (or_string(&int), TypeRef::Union(vec![wide.clone()])),
+        (int, TypeRef::Prim(Prim::Float)),
+    ] {
+        let errors = with(&x, &input).unwrap_err();
+        assert!(
+            errors[0]
+                .to_string()
+                .contains("BotCommand.command: twin field types differ"),
+            "{}",
+            errors[0]
+        );
+    }
+}
+
 #[test]
 fn resolve_twin_kind_mismatch_fails() {
     let mut ir = merged();
@@ -1099,6 +1157,32 @@ fn resolve_unions_common_fields_are_response_fields() {
         .map(|c| (c.name.as_str(), c.required))
         .collect();
     assert_eq!(common, [("type", false)]);
+}
+
+/// One member changed on the page (`Int`), the other kept the previous snapshot's width: still a common field.
+#[test]
+fn resolve_unions_common_int_takes_the_known_width() {
+    let common = |user: Prim, chat: Prim| -> Option<TypeRef> {
+        let mut ir = merged();
+        for t in &mut ir.types {
+            let prim = match t.name.as_str() {
+                "MessageOriginUser" => user,
+                "MessageOriginChat" => chat,
+                _ => continue,
+            };
+            let id = t.fields.iter_mut().find(|f| f.name == "id").unwrap();
+            id.ty.value = TypeRef::Prim(prim);
+        }
+        let emit = run_on(&ir, &base("unions-width", &[])).unwrap();
+        let mut unions = emit.unions.iter();
+        let origin = unions.find(|u| u.union.name == "MessageOrigin").unwrap();
+        let id = origin.common.iter().find(|c| c.name == "id");
+        id.map(|c| c.ty.clone())
+    };
+    let wide = Some(TypeRef::Prim(Prim::Int64));
+    assert_eq!(common(Prim::Int, Prim::Int64), wide);
+    assert_eq!(common(Prim::Int64, Prim::Int), wide);
+    assert_eq!(common(Prim::Int32, Prim::Int64), None);
 }
 
 // ---- datetime, enums, dsl ----

@@ -8,7 +8,8 @@
 //!    `X`. The merged type keeps `X`'s fields, order and docs, then appends the `InputX`-only fields the page documents
 //!    on `X` (with the page's doc); an `InputX`-only field the page lacks is dropped ([`TwinMerge::dropped`]). A
 //!    field in both takes `request` from `InputX` and `response` from `X` (D118); their types must be equal, except
-//!    `True` vs `Boolean`, which merges to `Boolean` with `constant: true` kept on the `True` side. A union twin adds
+//!    `True` vs `Boolean`, which merges to `Boolean` with `constant: true` kept on the `True` side, and a page `Int`
+//!    vs a schema width (an html-only build, a pin), which takes the width. A union twin adds
 //!    its members to `X`'s (a union listing both keeps `X` once) and merges the discriminator mappings; a
 //!    discriminator that misses a member is dropped, so `unions.toml` decides (unless two tags clash: that is the
 //!    error). An overlay entry that still names a merged `InputX`, and a `twins.toml` entry or `required` override
@@ -138,7 +139,8 @@ pub struct EmitUnion {
     pub decoded: bool,
     /// `Some` exactly when `decoded`.
     pub decode: Option<Decode>,
-    /// Response fields every member has with an equal type and Python name; decoded unions only.
+    /// Response fields every member has with an equal type (an `Int` takes the width another member knows) and
+    /// Python name; decoded unions only.
     pub common: Vec<CommonField>,
 }
 
@@ -437,6 +439,14 @@ impl Cx<'_> {
                             u.constant = Some(ir::Fact::explicit(Value::Bool(true)));
                         }
                         f.ty.value = b;
+                    } else if let Some(ty) = f.ty.value.same_but_width(&g.ty.value) {
+                        // a page `Int` next to a schema width: the width wins, with the provenance of its side
+                        if ty != f.ty.value {
+                            f.ty = ir::Fact {
+                                value: ty,
+                                by: g.ty.by,
+                            };
+                        }
                     } else {
                         self.fail(
                             &format!("{}.{}", x.name, f.name),
@@ -794,12 +804,15 @@ impl Cx<'_> {
             let same: Option<Vec<&EmitField>> = rest
                 .iter()
                 .map(|t| {
-                    t.fields.iter().filter(response).find(|g| {
-                        g.field.name == f.field.name && g.field.ty.value == f.field.ty.value
-                    })
+                    let mut fields = t.fields.iter().filter(response);
+                    fields.find(|g| g.field.name == f.field.name)
                 })
                 .collect();
             let Some(same) = same else { continue };
+            let ty = same.iter().try_fold(f.field.ty.value.clone(), |ty, g| {
+                ty.same_but_width(&g.field.ty.value)
+            });
+            let Some(ty) = ty else { continue };
             let at = format!("{name}.{}", f.field.name);
             if let Some(g) = same.iter().find(|g| g.python != f.python) {
                 let message = format!(
@@ -818,7 +831,7 @@ impl Cx<'_> {
             out.push(CommonField {
                 name: f.field.name.clone(),
                 python: f.python.clone(),
-                ty: f.field.ty.value.clone(),
+                ty,
                 required: required(f) && same.iter().all(|g| required(g)),
             });
         }

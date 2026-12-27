@@ -497,14 +497,17 @@ impl<'a> Resolver<'a> {
                 self.fail(at, message);
                 return None;
             }
-            if present.iter().any(|f| f.ty.value != first.ty.value) {
+            let same = present.iter().try_fold(first.ty.value.clone(), |ty, f| {
+                ty.same_but_width(&f.ty.value)
+            });
+            let Some(same) = same else {
                 let message = format!(
                     "column {column}: `{}` has a different type on the members of `{owner}`",
                     seg.name
                 );
                 self.fail(at, message);
                 return None;
-            }
+            };
             if present.iter().any(|f| f.name != first.name) {
                 let wire: Vec<String> = present.iter().map(|f| format!("`{}`", f.name)).collect();
                 let message = format!(
@@ -524,7 +527,7 @@ impl<'a> Resolver<'a> {
             let _ = write!(shown, "{}{}", if seg.chain { "?." } else { "." }, seg.name);
             let covered = guarded.iter().any(|g| same_fields(g, &steps));
             nullable = nullable || (optional && !covered);
-            ty = first.ty.value.clone();
+            ty = same;
         }
         Some((steps, Val { ty, nullable }))
     }

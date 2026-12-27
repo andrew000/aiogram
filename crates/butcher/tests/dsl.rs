@@ -677,6 +677,37 @@ fn a_union_field_must_have_one_type_on_every_member() {
     ), "{}", errors[0]);
 }
 
+/// One member changed on the page (`Int`), the other kept the previous snapshot's width: one type, with that width.
+#[test]
+fn a_union_field_int_takes_the_known_width() {
+    use butcher::ir::Prim;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("dsl/union-width");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // not a `Chat`, so the error names the type the path got
+    let text = "[callback_query]\nchat = \"self.message?.date\"\n";
+    std::fs::write(dir.join("events.toml"), text).unwrap();
+    let overlay = Overlay::load(&dir).unwrap();
+    for (message, inaccessible, shown) in [
+        (Prim::Int, Prim::Int64, "is `int64`"),
+        (Prim::Int64, Prim::Int, "is `int64`"),
+        (Prim::Int32, Prim::Int64, "`date` has a different type"),
+    ] {
+        let mut ir = ir();
+        for t in &mut ir.types {
+            let prim = match t.name.as_str() {
+                "Message" => message,
+                "InaccessibleMessage" => inaccessible,
+                _ => continue,
+            };
+            let date = t.fields.iter_mut().find(|f| f.name == "date").unwrap();
+            date.ty.value = TypeRef::Prim(prim);
+        }
+        let errors = dsl::apply(&mut ir, &overlay, &helpers()).unwrap_err();
+        assert!(errors[0].to_string().contains(shown), "{}", errors[0]);
+    }
+}
+
 /// `Union.other` (C-04, `RichText`): an unnamed member takes a value of its type, and a step into the union fails,
 /// because the unnamed member has no fields.
 #[test]

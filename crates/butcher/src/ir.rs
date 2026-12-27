@@ -238,6 +238,28 @@ pub enum TypeRef {
     Union(Vec<TypeRef>),
 }
 
+impl TypeRef {
+    /// The type `self` and `other` both name: they are equal, or differ only where one has an `Int` of unknown
+    /// width, which takes the width of the other side. Two known widths never match.
+    pub fn same_but_width(&self, other: &TypeRef) -> Option<TypeRef> {
+        match (self, other) {
+            (a, b) if a == b => Some(a.clone()),
+            (TypeRef::Prim(Prim::Int), TypeRef::Prim(known @ (Prim::Int32 | Prim::Int64)))
+            | (TypeRef::Prim(known @ (Prim::Int32 | Prim::Int64)), TypeRef::Prim(Prim::Int)) => {
+                Some(TypeRef::Prim(*known))
+            }
+            (TypeRef::Array(a), TypeRef::Array(b)) => {
+                Some(TypeRef::Array(Box::new(a.same_but_width(b)?)))
+            }
+            (TypeRef::Union(a), TypeRef::Union(b)) if a.len() == b.len() => {
+                let items = a.iter().zip(b).map(|(x, y)| x.same_but_width(y));
+                items.collect::<Option<_>>().map(TypeRef::Union)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Prim {
