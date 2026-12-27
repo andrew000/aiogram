@@ -1,7 +1,7 @@
 from abc import ABC
 
 from aiogram.handlers import BaseHandler
-from aiogram.types import CallbackQuery, MaybeInaccessibleMessage, User
+from aiogram.types import CallbackQuery, MaybeInaccessibleMessageUnion, User
 
 
 class CallbackQueryHandler(BaseHandler[CallbackQuery], ABC):
@@ -28,7 +28,7 @@ class CallbackQueryHandler(BaseHandler[CallbackQuery], ABC):
         return self.event.from_user
 
     @property
-    def message(self) -> MaybeInaccessibleMessage | None:
+    def message(self) -> MaybeInaccessibleMessageUnion | None:
         """
         Is alias for `event.message`
         """
